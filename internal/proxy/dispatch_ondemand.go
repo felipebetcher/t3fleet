@@ -359,7 +359,10 @@ func (d *dispatcher) callOnDemand(ctx context.Context, tag string, frame, payloa
 		// The fleet's virtual project branch has no checkout to refresh.
 		return send(rpcSuccess(id, nil))
 	case "server.getConfig", "server.probe", "subscribeServerConfig", "subscribeProjectClones", "subscribeAuthAccess",
-		"peerLinks.list":
+		"peerLinks.list",
+		// The fleet runs no scheduled tasks. The controller answers with its own
+		// empty list, so Desktop's automations panel loads instead of failing.
+		"scheduledTasks.subscribe":
 		return d.rpcTo(ctx, d.onDemand.Controller, frame, acks, send)
 	case "server.reportClientActivity":
 		// Activity leases belong to a long-lived RPC connection. The fleet
