@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"maps"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -242,6 +244,11 @@ func (d *dispatcher) prepareDemandWorker(ctx context.Context, id, projectID stri
 		if err := d.enableWorkerAgents(ctx, worker); err != nil {
 			return DispatchWorker{}, err
 		}
+		// Settings are a preference, not a requirement: a failed copy is
+		// logged and the thread still starts.
+		if err := d.syncWorkerSettings(ctx, worker); err != nil {
+			fmt.Fprintf(os.Stderr, "t3fleet: thread %s: %v\n", id, err)
+		}
 		d.mu.Lock()
 		route.Ready = true
 		route.RetryUntil = time.Time{}
@@ -362,7 +369,10 @@ func (d *dispatcher) callOnDemand(ctx context.Context, tag string, frame, payloa
 		"peerLinks.list",
 		// The fleet runs no scheduled tasks. The controller answers with its own
 		// empty list, so Desktop's automations panel loads instead of failing.
-		"scheduledTasks.subscribe":
+		"scheduledTasks.subscribe",
+		// Settings live on the controller; syncWorkerSettings copies them to
+		// each worker when it is prepared for a thread.
+		"server.getSettings", "server.updateSettings":
 		return d.rpcTo(ctx, d.onDemand.Controller, frame, acks, send)
 	case "server.reportClientActivity":
 		// Activity leases belong to a long-lived RPC connection. The fleet
