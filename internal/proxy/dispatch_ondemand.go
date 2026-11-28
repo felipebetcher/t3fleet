@@ -379,7 +379,7 @@ func (d *dispatcher) callOnDemand(ctx context.Context, tag string, frame, payloa
 		// manages worker lifetime independently; acknowledge without waking one.
 		return send(rpcSuccess(id, nil))
 	case "server.refreshProviders":
-		return send(rpcSuccess(id, map[string]any{"providers": d.demandProviders()}))
+		return send(rpcSuccess(id, map[string]any{"providers": d.cachedProviders()}))
 	default:
 		return errors.New("RPC outside on-demand dispatch")
 	}

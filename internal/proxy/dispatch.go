@@ -53,6 +53,11 @@ type dispatcher struct {
 	preparing     map[string]chan struct{}
 	peerLaunches  sync.Map
 	demandWrites  [32]sync.Mutex
+
+	// providers is the last catalog built from the controller's real
+	// provider snapshot; see fleetProviders.
+	providersMu sync.Mutex
+	providers   []any
 }
 
 func (d *dispatcher) saveDispatchState(next dispatchState) error {
@@ -519,7 +524,7 @@ func (d *dispatcher) sanitizeConfig(tag any, reply map[string]any) {
 		stripDirect(cfg)
 		if cfg != nil {
 			dispatchUpdatePolicy(cfg)
-			cfg["providers"] = d.demandProviders()
+			cfg["providers"] = d.fleetProviders(cfg["providers"])
 			cfg["shellOlderSettled"] = false
 			cfg["shellThreadFamilies"] = false
 			delete(cfg, "remoteOpenTargets")
@@ -545,7 +550,7 @@ func (d *dispatcher) sanitizeConfig(tag any, reply map[string]any) {
 			rewrite(obj["config"])
 			if obj["type"] == "providerStatuses" || obj["type"] == "providerStatusDeltas" {
 				obj["type"] = "providerStatuses"
-				obj["payload"] = map[string]any{"providers": d.demandProviders()}
+				obj["payload"] = map[string]any{"providers": d.cachedProviders()}
 			}
 		}
 	}
