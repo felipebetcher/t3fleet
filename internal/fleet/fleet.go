@@ -487,17 +487,6 @@ func (m *Manager) initialize(ctx context.Context, h *machineHandle, p provider.P
 		args = append([]string{"/bin/bash", "-lc", dispatchRuntimeScript, "t3fleet-runtime"}, runtimebundle.Sources()...)
 	}
 	result, err := p.Exec(ctx, r.RemoteID, provider.ExecRequest{Args: args})
-	// A resumed machine may still be bringing up its network when the hook
-	// first runs, so a prepared image's hook gets a few more tries. The hook
-	// is idempotent: it takes a lock and reuses a running T3 server.
-	for attempt := 1; err == nil && !r.InstallRuntime && result.ExitCode != 0 && result.ExitCode != 127 && attempt < 4; attempt++ {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(10 * time.Second):
-		}
-		result, err = p.Exec(ctx, r.RemoteID, provider.ExecRequest{Args: args})
-	}
 	if err != nil {
 		return errors.New("fleet: private runtime execution failed; inspect provider connectivity")
 	}
