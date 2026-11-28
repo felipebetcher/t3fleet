@@ -109,12 +109,12 @@ func startDispatchController(ctx context.Context, cfg config.Config, diagnostics
 	defer transport.CloseIdleConnections()
 	client := &http.Client{
 		Transport: transport,
-		Timeout:   time.Second,
+		Timeout:   5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
-	ready, stopReady := context.WithTimeout(lifetime, 45*time.Second)
+	ready, stopReady := context.WithTimeout(lifetime, 180*time.Second)
 	defer stopReady()
 	descriptor, err := waitControllerDescriptor(ready, done, client, origin, cfg.ExpectedVersion)
 	if err != nil {
@@ -137,7 +137,7 @@ func startDispatchController(ctx context.Context, cfg config.Config, diagnostics
 		default:
 		}
 		if token == "" || time.Now().After(refreshAt) {
-			issueCtx, stop := context.WithTimeout(ctx, 15*time.Second)
+			issueCtx, stop := context.WithTimeout(ctx, 90*time.Second)
 			defer stop()
 			issue := exec.CommandContext(issueCtx, binary, "auth", "session", "issue", "--base-dir", base, "--token-only", "--ttl", "1h", "--label", "t3fleet-dispatch-controller")
 			issue.Dir, issue.Env, issue.Stderr = home, env, io.Discard
