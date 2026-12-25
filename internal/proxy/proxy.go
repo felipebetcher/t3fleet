@@ -559,6 +559,10 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request) {
 	tr := transport(up.Endpoint)
 	defer tr.CloseIdleConnections()
 	target := targetURL(up.Endpoint, r, false)
+	// A kept connection may lead to a machine that stopped meanwhile. A read
+	// that finds out is made again, once, over a new one.
+	again := false
+	retry := up.Kept && r.Method == http.MethodGet
 	relay := &httputil.ReverseProxy{
 		Transport: tr,
 		Rewrite: func(out *httputil.ProxyRequest) {
@@ -578,11 +582,18 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request) {
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
 			up.lost()
+			if retry && r.Context().Err() == nil {
+				again = true
+				return
+			}
 			fail(w, http.StatusBadGateway, "upstream request failed")
 		},
 		ModifyResponse: func(res *http.Response) error {
 			if res.StatusCode >= http.StatusMultipleChoices && res.StatusCode != http.StatusNotModified {
 				up.lost()
+				if retry && res.StatusCode != http.StatusNotFound {
+					return errors.New("kept connection refused")
+				}
 			}
 			res.Header.Del("Set-Cookie")
 			// ServeHTTP already said who may read this. A second value makes a
@@ -614,6 +625,9 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	relay.ServeHTTP(w, r.WithContext(ctx))
+	if again {
+		p.relay(w, r)
+	}
 }
 func writeJSON(w http.ResponseWriter, value any) {
 	w.Header().Set("Content-Type", "application/json")

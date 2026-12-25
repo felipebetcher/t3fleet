@@ -291,8 +291,13 @@ func TestPeriodicServiceRevalidationDoesNotResetIdleWindow(t *testing.T) {
 		t.Fatal("background revalidation failed", status)
 	}
 	f.advance(19 * time.Minute)
-	if err := f.m.CheckIdle(t.Context()); err != nil {
-		t.Fatal(err)
+	// The revalidation runs behind the request, and a sweep passes by a machine
+	// that is being checked. The clock stands still while this waits for it.
+	for tries := 0; f.stopCount() == 0 && tries < 200; tries++ {
+		if err := f.m.CheckIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	if f.stopCount() != 1 {
 		t.Fatal("periodic auth revalidation extended idle timeout")

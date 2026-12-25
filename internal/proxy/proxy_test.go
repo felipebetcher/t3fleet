@@ -315,6 +315,37 @@ func TestRelayedReplyKeepsOnePermission(t *testing.T) {
 	}
 }
 
+func TestReadOverADeadKeptConnectionIsMadeAgain(t *testing.T) {
+	upstream := sourceServer(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "messages") })
+	gone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+	defer gone.Close()
+	var dead atomic.Bool
+	p, s := proxyServer(t, upstream.URL, func(c *Config) {
+		open := c.Resolve
+		c.Resolve = func(ctx context.Context) (Upstream, error) {
+			up, err := open(ctx)
+			if dead.Load() {
+				up.Endpoint.URL, up.Kept, up.Lost = gone.URL, true, func() { dead.Store(false) }
+			}
+			return up, err
+		}
+	})
+	token := exchange(t, p, s)
+	for _, tc := range []struct {
+		method, body string
+		status       int
+	}{{http.MethodGet, "messages", http.StatusOK}, {http.MethodPost, "", http.StatusBadGateway}} {
+		dead.Store(true)
+		res, body := request(t, tc.method, s.URL+"/api/orchestration/threads/one", token)
+		if res.StatusCode != tc.status || string(body) != tc.body {
+			t.Errorf("%s: %d %q, want %d %q", tc.method, res.StatusCode, body, tc.status, tc.body)
+		}
+		if dead.Load() {
+			t.Errorf("%s left the dead connection in place", tc.method)
+		}
+	}
+}
+
 func TestPairingCodesAreSingleUseAndReplaceable(t *testing.T) {
 	upstream := sourceServer(t, nil)
 	p, s := proxyServer(t, upstream.URL, nil)

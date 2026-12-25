@@ -722,20 +722,20 @@ const (
 )
 
 // kept is the connection the machine already answers on. Asking the provider
-// for one takes seconds, and opening a thread makes several requests.
+// for one takes seconds, and opening a thread makes several requests. However
+// old, it is used until it fails: whoever comes back must not wait for a check.
 func (m *Manager) kept(h *machineHandle) (up *proxy.Upstream, renew bool) {
 	if h.activity != nil && h.activity.Sleeping() {
 		return nil, false
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	age := m.opts.Now().Sub(h.initialized)
-	if h.way == nil || h.record.State != "ready" || age > serviceCheck {
+	if h.way == nil || h.record.State != "ready" {
 		return nil, false
 	}
 	way := *h.way
 	way.Kept = true
-	return &way, age > serviceRenew
+	return &way, m.opts.Now().Sub(h.initialized) > serviceRenew
 }
 
 // connect opens a connection and keeps it, unless it is a tunnel, which ends
