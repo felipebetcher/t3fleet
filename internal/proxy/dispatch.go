@@ -443,27 +443,44 @@ func (d *dispatcher) rpcTo(parent context.Context, worker DispatchWorker, frame 
 	return d.relayRPC(parent, worker, frame, acks, send, nil)
 }
 
+// dialWorker opens a socket to the worker. A kept connection may lead to a
+// machine that stopped meanwhile: nothing was sent yet, so it asks once more.
+func (d *dispatcher) dialWorker(parent context.Context, worker DispatchWorker) (Upstream, context.Context, context.CancelFunc, *websocket.Conn, error) {
+	for {
+		up, ctx, cancel, err := resolveUpstream(parent, d.timeout, worker.Resolve)
+		if err != nil {
+			return Upstream{}, nil, nil, nil, err
+		}
+		tr := transport(up.Endpoint)
+		dialCtx, stopDial := context.WithTimeout(ctx, 15*time.Second)
+		socket, _, err := websocket.Dial(dialCtx,
+			targetURL(up.Endpoint, &http.Request{URL: &url.URL{Path: "/ws"}}, true).String(),
+			&websocket.DialOptions{HTTPHeader: upstreamHeaders(up.Endpoint, up.Token),
+				HTTPClient: &http.Client{Transport: tr, CheckRedirect: rejectRedirect}})
+		stopDial()
+		tr.CloseIdleConnections()
+		if err == nil {
+			return up, ctx, cancel, socket, nil
+		}
+		closeEndpoint(up.Endpoint)
+		cancel()
+		if !up.Kept || parent.Err() != nil {
+			return Upstream{}, nil, nil, nil, errors.New("dispatch worker socket unavailable")
+		}
+		up.lost()
+	}
+}
+
 // Open a separate upstream socket per RPC to isolate request IDs and acknowledgments.
 func (d *dispatcher) relayRPC(parent context.Context, worker DispatchWorker, frame map[string]any, acks <-chan map[string]any, send func(map[string]any) error, onIdle func()) error {
 	done := worker.begin()
 	defer done()
-	up, ctx, cancel, err := resolveUpstream(parent, d.timeout, worker.Resolve)
+	up, ctx, cancel, socket, err := d.dialWorker(parent, worker)
 	if err != nil {
 		return err
 	}
 	defer cancel()
 	defer closeEndpoint(up.Endpoint)
-	tr := transport(up.Endpoint)
-	defer tr.CloseIdleConnections()
-	dialCtx, stopDial := context.WithTimeout(ctx, 15*time.Second)
-	socket, _, err := websocket.Dial(dialCtx,
-		targetURL(up.Endpoint, &http.Request{URL: &url.URL{Path: "/ws"}}, true).String(),
-		&websocket.DialOptions{HTTPHeader: upstreamHeaders(up.Endpoint, up.Token),
-			HTTPClient: &http.Client{Transport: tr, CheckRedirect: rejectRedirect}})
-	stopDial()
-	if err != nil {
-		return errors.New("dispatch worker socket unavailable")
-	}
 	defer socket.CloseNow()
 	socket.SetReadLimit(maxWSMessage)
 	if err := writeDispatchFrame(ctx, socket, frame); err != nil {

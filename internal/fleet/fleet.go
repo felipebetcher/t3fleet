@@ -116,8 +116,9 @@ type machineHandle struct {
 	proxy       *proxy.Proxy
 	server      *http.Server
 	listener    net.Listener
-	initialized time.Time // independent service-authorization refresh clock
-	unready     time.Time // since when a sweep sees it running without a runtime
+	initialized time.Time       // independent service-authorization refresh clock
+	unready     time.Time       // since when a sweep sees it running without a runtime
+	way         *proxy.Upstream // the connection kept while it answers; protected by Manager.mu
 
 	// A failed save may have already replaced the on-disk provider selection.
 	// Guarded by operation; reset only by reloading the store on restart.
@@ -346,6 +347,9 @@ func (m *Manager) update(h *machineHandle, fn func(*record)) error {
 func (m *Manager) updateLocked(h *machineHandle, fn func(*record)) error {
 	old := h.record
 	fn(&h.record)
+	if h.record.State != "ready" {
+		h.way = nil
+	}
 	if err := m.persistLocked(); err != nil {
 		h.record = old
 		return err
@@ -706,15 +710,90 @@ func (m *Manager) ensure(ctx context.Context, h *machineHandle, force bool) erro
 	if remote.State == provider.StateDeleted {
 		return errors.New("fleet: remote machine was deleted")
 	}
-	if force || r.Token == "" || r.State != "ready" || m.opts.Now().Sub(h.initialized) > 10*time.Minute {
+	if force || r.Token == "" || r.State != "ready" || m.opts.Now().Sub(h.initialized) > serviceCheck {
 		return m.initialize(ctx, h, p)
 	}
 	return nil
 }
+
+const (
+	serviceCheck = 10 * time.Minute // how long an authorization is trusted
+	serviceRenew = 5 * time.Minute  // when it is checked again behind a request
+)
+
+// kept is the connection the machine already answers on. Asking the provider
+// for one takes seconds, and opening a thread makes several requests.
+func (m *Manager) kept(h *machineHandle) (up *proxy.Upstream, renew bool) {
+	if h.activity != nil && h.activity.Sleeping() {
+		return nil, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	age := m.opts.Now().Sub(h.initialized)
+	if h.way == nil || h.record.State != "ready" || age > serviceCheck {
+		return nil, false
+	}
+	way := *h.way
+	way.Kept = true
+	return &way, age > serviceRenew
+}
+
+// connect opens a connection and keeps it, unless it is a tunnel, which ends
+// with the request it was opened for. The caller holds h.operation.
+func (m *Manager) connect(ctx context.Context, h *machineHandle) (proxy.Upstream, error) {
+	r := m.copy(h)
+	endpoint, err := m.opts.Providers[r.Provider].Connect(ctx, r.RemoteID, 3773)
+	if err != nil {
+		return proxy.Upstream{}, errors.New("fleet: private T3 connection failed")
+	}
+	up := &proxy.Upstream{Endpoint: endpoint, Token: r.Token}
+	if endpoint.Close == nil {
+		up.Lost = func() {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if h.way == up {
+				h.way = nil
+			}
+		}
+		m.mu.Lock()
+		h.way = up
+		m.mu.Unlock()
+	}
+	return *up, nil
+}
+
+// renew repeats the authorization check while requests go on.
+func (m *Manager) renew(h *machineHandle) {
+	if !h.operation.TryLock() {
+		return
+	}
+	defer h.operation.Unlock()
+	if up, due := m.kept(h); up == nil || !due {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), m.opts.ReadyTimeout)
+	defer cancel()
+	err := m.initialize(ctx, h, m.opts.Providers[m.copy(h).Provider])
+	if err == nil {
+		_, err = m.connect(ctx, h)
+	}
+	if err != nil {
+		m.mu.Lock()
+		h.way = nil
+		m.mu.Unlock()
+	}
+}
+
 func (m *Manager) resolve(ctx context.Context, id string) (proxy.Upstream, error) {
 	h, err := m.handle(id)
 	if err != nil {
 		return proxy.Upstream{}, err
+	}
+	if up, due := m.kept(h); up != nil {
+		if due {
+			go m.renew(h)
+		}
+		return *up, nil
 	}
 	h.operation.Lock()
 	defer h.operation.Unlock()
@@ -722,15 +801,14 @@ func (m *Manager) resolve(ctx context.Context, id string) (proxy.Upstream, error
 	if err = m.ensure(ctx, h, false); err != nil {
 		return proxy.Upstream{}, err
 	}
-	r := m.copy(h)
-	endpoint, err := m.opts.Providers[r.Provider].Connect(ctx, r.RemoteID, 3773)
+	up, err := m.connect(ctx, h)
 	if err != nil {
-		return proxy.Upstream{}, errors.New("fleet: private T3 connection failed")
+		return proxy.Upstream{}, err
 	}
 	if wasSleeping {
 		h.activity.Awake()
 	}
-	return proxy.Upstream{Endpoint: endpoint, Token: r.Token}, nil
+	return up, nil
 }
 
 // Background shell reads must not call ensure, Exec, or the normal Connect:

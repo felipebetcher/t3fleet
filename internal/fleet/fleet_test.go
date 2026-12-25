@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/flemzord/t3fleet/internal/fleet"
+	"github.com/flemzord/t3fleet/internal/proxy"
 	"github.com/flemzord/t3fleet/internal/state"
 	"github.com/flemzord/t3fleet/pkg/provider"
 )
@@ -29,6 +30,7 @@ type mockProvider struct {
 	operations      map[string]string
 	requests        []provider.CreateRequest
 	allocations     int
+	connects        int
 	starts          int
 	stops           int
 	stopFails       bool
@@ -205,6 +207,7 @@ func (p *mockProvider) Connect(ctx context.Context, id string, port int) (provid
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.connects++
 	if p.machines[id].State != provider.StateRunning || port != 3773 {
 		return provider.Endpoint{}, errors.New("machine endpoint is not available")
 	}
@@ -629,6 +632,41 @@ func TestRestoreCancellationRetainsAllocatedIdentity(t *testing.T) {
 	if f.p.execs != 0 {
 		t.Fatal("executed runtime before provider readiness")
 	}
+}
+
+func TestTheWayToAMachineIsKeptWhileItAnswers(t *testing.T) {
+	f := newFleet(t)
+	machine := create(t, f, "kept")
+	worker, err := f.m.DispatchWorker(machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolve := func(want int, why string) proxy.Upstream {
+		t.Helper()
+		up, err := worker.Resolve(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.p.mu.Lock()
+		defer f.p.mu.Unlock()
+		if f.p.connects != want {
+			t.Fatalf("%s: %d connections, want %d", why, f.p.connects, want)
+		}
+		return up
+	}
+	f.p.mu.Lock()
+	created := f.p.connects
+	f.p.mu.Unlock()
+	resolve(created+1, "first request")
+	first := resolve(created+1, "second request")
+	first.Lost()
+	resolve(created+2, "after it stopped answering")
+	first.Lost()
+	resolve(created+2, "an old connection does not end the new one")
+	if err := f.m.Stop(t.Context(), machine.ID); err != nil {
+		t.Fatal(err)
+	}
+	resolve(created+4, "after a stop: one to check the machine, one to keep")
 }
 
 func TestActiveTrafficStillRevalidatesServiceAuthorization(t *testing.T) {

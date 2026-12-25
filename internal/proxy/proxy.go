@@ -35,6 +35,16 @@ const (
 type Upstream struct {
 	Endpoint provider.Endpoint
 	Token    string
+	// Lost tells who keeps this connection that it stopped answering, so the
+	// next Resolve opens another. Nil when it is not kept.
+	Lost func()
+	Kept bool // opened for an earlier request
+}
+
+func (u Upstream) lost() {
+	if u.Lost != nil {
+		u.Lost()
+	}
 }
 
 // Config supplies machine lifecycle and persisted client authorization.
@@ -567,9 +577,13 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request) {
 			}
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			up.lost()
 			fail(w, http.StatusBadGateway, "upstream request failed")
 		},
 		ModifyResponse: func(res *http.Response) error {
+			if res.StatusCode >= http.StatusMultipleChoices && res.StatusCode != http.StatusNotModified {
+				up.lost()
+			}
 			res.Header.Del("Set-Cookie")
 			// ServeHTTP already said who may read this. A second value makes a
 			// browser refuse the whole reply.
