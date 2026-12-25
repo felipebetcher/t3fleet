@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/flemzord/t3fleet/pkg/provider"
 )
@@ -30,6 +31,7 @@ type Config struct {
 // Dispatch describes the T3 server that allocates one worker for each thread.
 // ProviderOrder names configured instances, not adapter types.
 type Dispatch struct {
+	Name                  string         `json:"name,omitempty"`
 	Listen                string         `json:"listen"`
 	ExternalOrigin        string         `json:"externalOrigin,omitempty"`
 	T3Binary              string         `json:"t3Binary"`
@@ -197,6 +199,9 @@ func (cfg Config) Validate() error {
 	dispatch, err := netip.ParseAddrPort(d.Listen)
 	if err != nil || dispatch.Addr() != netip.AddrFrom4([4]byte{127, 0, 0, 1}) || dispatch.Port() == 0 || dispatch == netip.AddrPortFrom(admin.Addr().Unmap(), admin.Port()) {
 		return errors.New("dispatch.listen must use 127.0.0.1 and a separate, nonzero port")
+	}
+	if len(d.Name) > 64 || strings.ContainsFunc(d.Name, unicode.IsControl) || strings.TrimSpace(d.Name) != d.Name {
+		return errors.New("dispatch.name must be at most 64 bytes on one line, without spaces around it")
 	}
 	if d.ExternalOrigin != "" {
 		if _, err := ParseExternalOrigin(d.ExternalOrigin); err != nil {

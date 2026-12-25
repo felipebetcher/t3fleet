@@ -107,6 +107,7 @@ func serveWithController(ctx context.Context, cfg config.Config, diagnostics io.
 		releaseWorker = manager.ReleaseDispatchWorker
 	}
 	dispatch, err := proxy.NewDispatchOnDemand("http://"+settings.Listen, store, proxy.DispatchOnDemand{
+		Name:       settings.Name,
 		Controller: controller, ProjectRoot: filepath.Join(root, "projects"),
 		ExternalOrigin: externalOrigin,
 		MaxWorkers:     settings.MaxWorkerCount(), Agents: dispatchAgents(settings.AgentCatalog()),

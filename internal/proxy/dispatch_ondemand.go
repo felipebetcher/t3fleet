@@ -20,6 +20,7 @@ import (
 // DispatchOnDemand uses a local T3 server for the control plane. The callback
 // is only invoked by a first message, with a stable allocation key.
 type DispatchOnDemand struct {
+	Name           string // what T3 calls the environment; "t3fleet" when empty
 	Controller     DispatchWorker
 	ExternalOrigin *url.URL
 	ProjectRoot    string

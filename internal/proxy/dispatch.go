@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -69,6 +70,8 @@ func (d *dispatcher) saveDispatchState(next dispatchState) error {
 
 const dispatchLabel = "t3fleet"
 
+func (d *dispatcher) label() string { return cmp.Or(d.onDemand.Name, dispatchLabel) }
+
 func (d *dispatcher) proxy(origin string) (*Proxy, error) {
 	environmentID := d.disk.EnvironmentID
 	descriptor := d.onDemand.Controller.Descriptor
@@ -78,7 +81,7 @@ func (d *dispatcher) proxy(origin string) (*Proxy, error) {
 		}
 	}
 	p, err := New(Config{
-		Origin: origin, ExternalOrigin: d.onDemand.ExternalOrigin, Label: dispatchLabel, Resolve: d.onDemand.Controller.Resolve,
+		Origin: origin, ExternalOrigin: d.onDemand.ExternalOrigin, Label: d.label(), Resolve: d.onDemand.Controller.Resolve,
 		Authorize: d.authorize, SaveToken: d.saveToken, RequestTimeout: d.timeout,
 		Descriptor: func(ctx context.Context) (map[string]any, error) {
 			v, err := descriptor(ctx)
@@ -533,7 +536,7 @@ func (d *dispatcher) sanitizeConfig(tag any, reply map[string]any) {
 			d.mu.Lock()
 			descriptor["environmentId"] = d.disk.EnvironmentID
 			d.mu.Unlock()
-			descriptor["label"] = dispatchLabel
+			descriptor["label"] = d.label()
 			if caps, ok := descriptor["capabilities"].(map[string]any); ok {
 				dispatchCapabilities(caps)
 			}

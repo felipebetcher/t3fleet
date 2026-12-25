@@ -61,6 +61,7 @@ Use `t3fleet init` for a TOML configuration, or start with the [fixed-pool TOML 
 | `expectedVersion` | Exact controller and worker T3 version, without the leading `v`. |
 | `providers.<name>` | One configured account, template and machine shape. Names are operator-defined, e.g. `primary` and `burst` may both have `type: "boat"`. |
 | `dispatch.listen` | Stable T3 endpoint, on a separate `127.0.0.1` port. Pair with this service once. |
+| `dispatch.name` | Optional name T3 shows for this environment; `t3fleet` by default. Give one to each fleet when a T3 server links several. |
 | `dispatch.externalOrigin` | Optional HTTPS origin for clients on a private network, for example `https://fleet.example.net`. A TLS reverse proxy must serve this address. |
 | `dispatch.t3Binary` | Absolute path to the local T3 executable. |
 | `dispatch.providerOrder` | Required array of instance names. The first is primary. Subsequent entries are fallbacks in order. |

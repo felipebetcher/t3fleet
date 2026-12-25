@@ -521,7 +521,7 @@ func (d *dispatcher) writePeerResult(w http.ResponseWriter, reply map[string]any
 		case "t3_project_read", "t3_project_create":
 			d.decorateProject(data)
 		case "t3_environment_read":
-			data["environmentId"], data["label"] = env, dispatchLabel
+			data["environmentId"], data["label"] = env, d.label()
 		case "orchestrator_capabilities":
 			var providers []any
 			for _, agent := range d.onDemand.agents() {

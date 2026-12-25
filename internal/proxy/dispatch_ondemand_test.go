@@ -307,10 +307,11 @@ func TestLiveOnDemandDispatch(t *testing.T) {
 	_ = client.conn.CloseNow()
 	stop()
 	stop = func() {}
+	opts.Name = "renamed fleet"
 	p, stop = restart()
 	server.handler.Store(p)
 	after := dispatchHTTP(t, server.URL, "", "/.well-known/t3/environment")
-	if after["label"] != "t3fleet" || after["environmentId"] != discovery["environmentId"] {
+	if after["label"] != "renamed fleet" || after["environmentId"] != discovery["environmentId"] {
 		t.Fatal("virtual environment identity changed on restart")
 	}
 	client = newDispatchTestClient(t, ctx, server.URL, token)
