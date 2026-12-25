@@ -49,6 +49,20 @@ func (m *Manager) CheckIdle(ctx context.Context) error {
 				return
 			}
 			r := m.copy(h)
+			// Its runtime never answered, so nobody has worked there: it only costs.
+			// Starting it again tries the hook again.
+			if r.RemoteID != "" && r.Token == "" && r.State != "stopped" {
+				if h.unready.IsZero() {
+					h.unready = m.opts.Now()
+				}
+				if m.opts.Now().Sub(h.unready) >= m.opts.IdleTimeout {
+					stopCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+					defer cancel()
+					result = errors.Join(result, m.stopLocked(stopCtx, h, "never-ready"))
+				}
+				return
+			}
+			h.unready = time.Time{}
 			if h.activity == nil || r.State != "ready" || r.RemoteID == "" || r.Token == "" {
 				return
 			}

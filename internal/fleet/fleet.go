@@ -117,6 +117,7 @@ type machineHandle struct {
 	server      *http.Server
 	listener    net.Listener
 	initialized time.Time // independent service-authorization refresh clock
+	unready     time.Time // since when a sweep sees it running without a runtime
 
 	// A failed save may have already replaced the on-disk provider selection.
 	// Guarded by operation; reset only by reloading the store on restart.
@@ -486,7 +487,20 @@ func (m *Manager) initialize(ctx context.Context, h *machineHandle, p provider.P
 	if r.InstallRuntime {
 		args = append([]string{"/bin/bash", "-lc", dispatchRuntimeScript, "t3fleet-runtime"}, runtimebundle.Sources()...)
 	}
+	// A new machine reads its disk from a snapshot, and its first start can take
+	// longer than the provider lets one command run. A prepared image's hook is
+	// idempotent, so a call that was cut off is made again until ReadyTimeout.
 	result, err := p.Exec(ctx, r.RemoteID, provider.ExecRequest{Args: args})
+	for err != nil && !r.InstallRuntime {
+		pause := time.NewTimer(500 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			pause.Stop()
+			return errors.New("fleet: private runtime execution failed; inspect provider connectivity")
+		case <-pause.C:
+		}
+		result, err = p.Exec(ctx, r.RemoteID, provider.ExecRequest{Args: args})
+	}
 	if err != nil {
 		return errors.New("fleet: private runtime execution failed; inspect provider connectivity")
 	}

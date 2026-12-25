@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/flemzord/t3fleet/internal/fleet"
 )
 
 type idleFixture struct {
@@ -84,6 +86,28 @@ func TestIdleStopPreservesPairingAndWakesOnlyForUsefulRequests(t *testing.T) {
 	}
 	if f.stopCount() != 1 {
 		t.Fatal("no grace period after wake")
+	}
+}
+
+func TestIdleStopsAMachineThatNeverBecameReady(t *testing.T) {
+	f := newIdleFleet(t)
+	f.p.execFails = true
+	machine, err := f.m.Create(t.Context(), fleet.CreateRequest{Name: "never-ready", Provider: "mock"})
+	if err == nil || machine.State != "not-ready" {
+		t.Fatalf("failed initialization: %#v, %v", machine, err)
+	}
+	for _, step := range []struct{ stops, seconds int }{{0, 59}, {0, 1}, {1, 0}} {
+		if err := f.m.CheckIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if step.stops != f.stopCount() {
+			t.Fatal("stopped at the wrong moment", step, f.stopCount())
+		}
+		f.advance(time.Duration(step.seconds) * time.Second)
+	}
+	f.p.execFails = false
+	if err := f.m.Start(t.Context(), machine.ID); err != nil {
+		t.Fatal(err)
 	}
 }
 

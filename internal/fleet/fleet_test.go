@@ -39,6 +39,7 @@ type mockProvider struct {
 	execs           int
 	createFailsOnce bool
 	execFails       bool
+	execCuts        int
 	execExitCode    int
 	deleteFails     bool
 	version         string
@@ -182,6 +183,10 @@ func (p *mockProvider) Exec(ctx context.Context, id string, req provider.ExecReq
 		return provider.ExecResult{}, provider.ErrNotFound
 	}
 	p.execs++
+	if p.execCuts > 0 {
+		p.execCuts--
+		return provider.ExecResult{}, errors.New("command timed out")
+	}
 	if p.execExitCode != 0 {
 		return provider.ExecResult{ExitCode: p.execExitCode, Stderr: "private command details must remain hidden"}, nil
 	}
@@ -509,6 +514,14 @@ func TestFailedInitializationAndDeleteRetainState(t *testing.T) {
 	f.p.mu.Unlock()
 	if err := f.m.Delete(t.Context(), machine.ID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestHookCutOffByTheProviderRunsAgain(t *testing.T) {
+	f := newFleet(t)
+	f.p.execCuts = 1
+	if machine := create(t, f, "slow-first-start"); machine.State != "ready" || f.p.execs != 2 {
+		t.Fatalf("hook was not run again: %s after %d calls", machine.State, f.p.execs)
 	}
 }
 
