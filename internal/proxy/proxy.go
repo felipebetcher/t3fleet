@@ -135,18 +135,25 @@ func (p *Proxy) newPairing(origin *url.URL) (Pairing, error) {
 	return Pairing{URL: origin.String() + "/pair#token=" + code, ExpiresAt: expires}, nil
 }
 
+// desktopOrigin is the origin of the T3 Desktop renderer.
+const desktopOrigin = "t3code://app"
+
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	origin := p.requestOrigin(r.Host)
 	browserOrigin := r.Header.Get("Origin")
-	if origin == nil || (browserOrigin != "" && browserOrigin != "t3code://app" && browserOrigin != origin.String()) {
+	if origin == nil || (browserOrigin != "" && browserOrigin != desktopOrigin && browserOrigin != origin.String()) {
 		fail(w, http.StatusForbidden, "forbidden origin")
 		return
 	}
-	if origin := r.Header.Get("Origin"); origin != "" {
-		w.Header().Set("Access-Control-Allow-Origin", origin)
-		w.Header().Add("Vary", "Origin")
+	// T3 Desktop 0.1.17 strips its own Origin before a request leaves, while its
+	// renderer still enforces CORS. Name it, so no other page can read the reply.
+	allowed := browserOrigin
+	if allowed == "" {
+		allowed = desktopOrigin
 	}
+	w.Header().Set("Access-Control-Allow-Origin", allowed)
+	w.Header().Add("Vary", "Origin")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
 	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, DPoP, X-T3-Orchestration-Protocol, B3, Traceparent")
 	if r.Method == http.MethodOptions {

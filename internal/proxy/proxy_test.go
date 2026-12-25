@@ -267,6 +267,33 @@ func TestExternalOriginChecksHostAndBrowserOriginTogether(t *testing.T) {
 	}
 }
 
+func TestRepliesNameTheOriginThatMayReadThem(t *testing.T) {
+	p, s := proxyServer(t, "http://127.0.0.1:1", func(c *Config) {
+		c.Descriptor = func(context.Context) (map[string]any, error) {
+			return map[string]any{"environmentId": "fixture"}, nil
+		}
+	})
+	for _, method := range []string{http.MethodOptions, http.MethodGet} {
+		for sent, want := range map[string]string{
+			"":                         "t3code://app",
+			"t3code://app":             "t3code://app",
+			p.origin.String():          p.origin.String(),
+			"https://attacker.example": "",
+		} {
+			req := httptest.NewRequest(method, s.URL+"/.well-known/t3/environment", nil)
+			req.Host = p.origin.Host
+			if sent != "" {
+				req.Header.Set("Origin", sent)
+			}
+			res := httptest.NewRecorder()
+			p.ServeHTTP(res, req)
+			if got := res.Header().Get("Access-Control-Allow-Origin"); got != want {
+				t.Errorf("%s with Origin %q: allowed %q, want %q", method, sent, got, want)
+			}
+		}
+	}
+}
+
 func TestPairingCodesAreSingleUseAndReplaceable(t *testing.T) {
 	upstream := sourceServer(t, nil)
 	p, s := proxyServer(t, upstream.URL, nil)
