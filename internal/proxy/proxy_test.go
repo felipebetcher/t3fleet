@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -291,6 +292,26 @@ func TestRepliesNameTheOriginThatMayReadThem(t *testing.T) {
 				t.Errorf("%s with Origin %q: allowed %q, want %q", method, sent, got, want)
 			}
 		}
+	}
+}
+
+func TestRelayedReplyKeepsOnePermission(t *testing.T) {
+	upstream := sourceServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Headers", "x-upstream")
+		w.Header().Set("Access-Control-Expose-Headers", "etag")
+		w.WriteHeader(http.StatusNoContent)
+	})
+	p, s := proxyServer(t, upstream.URL, nil)
+	res, _ := request(t, http.MethodGet, s.URL+"/api/orchestration/threads/one/bounded", exchange(t, p, s))
+	if got := res.Header.Values("Access-Control-Allow-Origin"); !slices.Equal(got, []string{desktopOrigin}) {
+		t.Errorf("allowed origins %q", got)
+	}
+	if got := res.Header.Values("Access-Control-Allow-Headers"); len(got) != 1 || got[0] == "x-upstream" {
+		t.Errorf("allowed headers %q", got)
+	}
+	if got := res.Header.Get("Access-Control-Expose-Headers"); got != "etag" {
+		t.Errorf("exposed headers %q", got)
 	}
 }
 

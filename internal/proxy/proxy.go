@@ -155,7 +155,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", allowed)
 	w.Header().Add("Vary", "Origin")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, DPoP, X-T3-Orchestration-Protocol, B3, Traceparent")
+	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, DPoP, X-T3-Orchestration-Protocol, B3, Traceparent, If-None-Match, If-Modified-Since")
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -571,6 +571,11 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request) {
 		},
 		ModifyResponse: func(res *http.Response) error {
 			res.Header.Del("Set-Cookie")
+			// ServeHTTP already said who may read this. A second value makes a
+			// browser refuse the whole reply.
+			for _, name := range []string{"Origin", "Methods", "Headers", "Credentials"} {
+				res.Header.Del("Access-Control-Allow-" + name)
+			}
 			if value := res.Header.Get("Location"); value != "" {
 				location, err := url.Parse(value)
 				if err != nil {
