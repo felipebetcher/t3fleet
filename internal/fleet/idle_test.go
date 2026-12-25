@@ -270,13 +270,73 @@ func TestIdleProbeDoesNotWakeAnExternallyStoppedVM(t *testing.T) {
 	f.p.machines[machine.RemoteID] = remote
 	f.p.mu.Unlock()
 	f.advance(time.Hour)
-	if err := f.m.CheckIdle(t.Context()); err == nil {
-		t.Fatal("external state change was not treated as unknown")
+	if err := f.m.CheckIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if current, _ := f.m.Get(machine.ID); current.State != "stopped" || current.LastStopReason != "provider" {
+		t.Fatal("a machine that stopped without us still passes for ready", current)
 	}
 	f.p.mu.Lock()
 	defer f.p.mu.Unlock()
 	if f.p.starts != 0 || f.p.stops != 0 || f.p.shellReads != 0 {
 		t.Fatal("activity probe changed cloud lifecycle")
+	}
+}
+
+// The confirmation of a stop has the time of a start, not that of a probe; and
+// one that is given up is recorded by a later sweep.
+func TestIdleStopIsRecordedHoweverLongItTakes(t *testing.T) {
+	f := newIdleFleet(t)
+	machine := create(t, f.fixture, "slow-stop")
+	f.advance(time.Hour)
+	f.p.mu.Lock()
+	f.p.stopTakes = 1 << 30
+	f.p.mu.Unlock()
+	if err := f.m.CheckIdle(t.Context()); err == nil {
+		t.Fatal("an unconfirmed stop passed for a stop")
+	}
+	if current, _ := f.m.Get(machine.ID); current.State != "ready" {
+		t.Fatal("recorded a stop nobody confirmed", current)
+	}
+	f.p.mu.Lock()
+	f.p.stopTakes = 0
+	f.p.mu.Unlock()
+	if err := f.m.CheckIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if current, _ := f.m.Get(machine.ID); current.State != "stopped" || f.stopCount() != 1 {
+		t.Fatal("the late stop was not recorded", current, f.stopCount())
+	}
+}
+
+func TestIdleSweepsAskOverTheConnectionAlreadyOpen(t *testing.T) {
+	f := newIdleFleet(t)
+	create(t, f.fixture, "probed")
+	connects := func() int { f.p.mu.Lock(); defer f.p.mu.Unlock(); return f.p.connects }
+	if err := f.m.CheckIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	opened := connects()
+	for range 5 {
+		if err := f.m.CheckIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if connects() != opened {
+		t.Fatal("each sweep opened a connection", connects()-opened)
+	}
+	// One that stopped answering is let go, and the next sweep opens another.
+	f.p.mu.Lock()
+	f.p.shellStatus = 503
+	f.p.mu.Unlock()
+	if err := f.m.CheckIdle(t.Context()); err == nil {
+		t.Fatal("a machine that does not answer passed for idle")
+	}
+	f.p.mu.Lock()
+	f.p.shellStatus = 0
+	f.p.mu.Unlock()
+	if err := f.m.CheckIdle(t.Context()); err != nil || connects() != opened+1 {
+		t.Fatal("did not reconnect", err, connects()-opened)
 	}
 }
 

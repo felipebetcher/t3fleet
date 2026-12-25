@@ -111,7 +111,7 @@ func (m *Manager) FixedWorkerState(key string) string {
 		return "unavailable"
 	}
 	switch machine.State {
-	case "deleted", "ready":
+	case "deleted", "ready", "not-ready":
 		return machine.State
 	default:
 		return "stopped"

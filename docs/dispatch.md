@@ -35,7 +35,7 @@ The native controller checks the peer grant, its expiry and revocation. A link c
 
 ### Fixed pool
 
-Set `dispatch.mode = "fixed"` and configure `dispatch.fixed.workers` and `dispatch.fixed.idleTimeout`. The pool starts empty and creates a VM when a thread first uses its slot. Stopped VMs still occupy slots. The dispatcher prefers the lowest last observed load (including launches in progress), then a VM recorded as running. A saved assignment is never moved to another VM, even if a provider call times out.
+Set `dispatch.mode = "fixed"` and configure `dispatch.fixed.workers` and `dispatch.fixed.idleTimeout`. The pool starts empty and creates a VM when a thread first uses its slot. Stopped VMs still occupy slots. The dispatcher prefers the VM with the fewest threads at work, then one recorded as running, then one whose last wake did not fail. A launch in progress and a finished turn that still waits for a background command count as work; a launch that failed and threads of a stopped VM do not. A saved assignment is never moved to another VM, even if a provider call times out.
 
 Threads on the same VM use separate worktrees. A root launch starts a new worktree from the chosen branch or the shared clone's local HEAD. An explicit worktree launch can request a refresh from origin. Archiving a thread keeps the shared VM and its disk.
 Worktrees separate Git checkouts; agents still share the VM's OS account and resources. Use dedicated placement for workloads that must not share a machine.

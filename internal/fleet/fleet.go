@@ -728,14 +728,25 @@ func (m *Manager) kept(h *machineHandle) (up *proxy.Upstream, renew bool) {
 	if h.activity != nil && h.activity.Sleeping() {
 		return nil, false
 	}
+	if up = m.way(h); up == nil {
+		return nil, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return up, m.opts.Now().Sub(h.initialized) > serviceRenew
+}
+
+// way is kept without the question of sleep, for the idle check, which holds
+// the activity's lock.
+func (m *Manager) way(h *machineHandle) *proxy.Upstream {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if h.way == nil || h.record.State != "ready" {
-		return nil, false
+		return nil
 	}
 	way := *h.way
 	way.Kept = true
-	return &way, m.opts.Now().Sub(h.initialized) > serviceRenew
+	return &way
 }
 
 // connect opens a connection and keeps it, unless it is a tunnel, which ends
@@ -894,11 +905,11 @@ func (m *Manager) stopLocked(ctx context.Context, h *machineHandle, reason strin
 	if r.RemoteID == "" {
 		return errors.New("fleet: incomplete creation has no remote machine to stop")
 	}
-	if err = m.opts.Providers[r.Provider].Stop(ctx, r.RemoteID); err != nil {
-		return errors.New("fleet: provider stop failed")
-	}
 	wait, cancel := context.WithTimeout(ctx, m.opts.ReadyTimeout)
 	defer cancel()
+	if err = m.opts.Providers[r.Provider].Stop(wait, r.RemoteID); err != nil {
+		return errors.New("fleet: provider stop failed")
+	}
 	for {
 		remote, err := m.opts.Providers[r.Provider].Get(wait, r.RemoteID)
 		if err != nil {
@@ -915,7 +926,12 @@ func (m *Manager) stopLocked(ctx context.Context, h *machineHandle, reason strin
 		case <-timer.C:
 		}
 	}
+	return m.stopped(h, reason)
+}
+
+func (m *Manager) stopped(h *machineHandle, reason string) error {
 	return m.update(h, func(r *record) {
+		h.way = nil
 		r.State = "stopped"
 		r.LastStopReason = reason
 		r.LastStoppedAt = m.opts.Now()

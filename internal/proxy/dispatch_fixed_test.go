@@ -97,9 +97,31 @@ func TestFixedPlacementUsesLoadAndKeepsStableSlots(t *testing.T) {
 		t.Fatalf("first placement: %d", got)
 	}
 	d.disk.OnDemand.Routes["a"] = demandRoute{PoolSlot: 1}
+	d.preparing = map[string]chan struct{}{"a": make(chan struct{})}
 	if got := d.chooseFixedSlot(); got != 2 {
 		t.Fatalf("concurrent launch should avoid the reserved slot, got %d", got)
 	}
+	delete(d.preparing, "a")
+	states[d.fixedSlotKey(1)] = "ready"
+	if got := d.chooseFixedSlot(); got != 1 {
+		t.Fatalf("a launch that failed still holds its slot, got %d", got)
+	}
+	// The turn ended, but a command it started goes on.
+	waiting := threadListing{Thread: map[string]any{"status": "completed", "pendingBackgroundTasks": []any{map[string]any{}}}}
+	d.disk.OnDemand.Routes["a"] = demandRoute{PoolSlot: 1, Ready: true, Listing: waiting.navigationOnly()}
+	if got := d.chooseFixedSlot(); got != 2 {
+		t.Fatalf("a thread waiting for its command should keep its machine to itself, got %d", got)
+	}
+	states[d.fixedSlotKey(2)] = "not-ready"
+	if got := d.chooseFixedSlot(); got != 2 {
+		t.Fatalf("a machine that failed to wake should come before a busy one, got %d", got)
+	}
+	delete(states, d.fixedSlotKey(2))
+	states[d.fixedSlotKey(1)] = "stopped"
+	if got := d.chooseFixedSlot(); got != 2 {
+		t.Fatalf("an unused slot should win over a stopped one with threads, got %d", got)
+	}
+	states[d.fixedSlotKey(1)] = "ready"
 	d.disk.OnDemand.Routes["a"] = demandRoute{PoolSlot: 1, Ready: true, Listing: &threadListing{Thread: map[string]any{"status": "idle"}}}
 	states[d.fixedSlotKey(1)] = "ready"
 	if got := d.chooseFixedSlot(); got != 1 {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/flemzord/t3fleet/internal/proxy"
 	"github.com/flemzord/t3fleet/pkg/provider"
 )
 
@@ -56,9 +57,7 @@ func (m *Manager) CheckIdle(ctx context.Context) error {
 					h.unready = m.opts.Now()
 				}
 				if m.opts.Now().Sub(h.unready) >= m.opts.IdleTimeout {
-					stopCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-					defer cancel()
-					result = errors.Join(result, m.stopLocked(stopCtx, h, "never-ready"))
+					result = errors.Join(result, m.stopLocked(ctx, h, "never-ready"))
 				}
 				return
 			}
@@ -68,8 +67,10 @@ func (m *Manager) CheckIdle(ctx context.Context) error {
 			}
 			checkCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
+			gone := false
 			probe := func() (bool, error) {
 				remote, err := m.opts.Providers[r.Provider].Get(checkCtx, r.RemoteID)
+				gone = err == nil && remote.State == provider.StateStopped
 				if err != nil || remote.State != provider.StateRunning {
 					return false, errUnknownActivity
 				}
@@ -88,8 +89,15 @@ func (m *Manager) CheckIdle(ctx context.Context) error {
 				if err := checkCtx.Err(); err != nil {
 					return err
 				}
-				return m.stopLocked(checkCtx, h, "idle-timeout")
+				// Saving a machine's disk takes longer than reading its activity.
+				return m.stopLocked(ctx, h, "idle-timeout")
 			})
+			if gone {
+				// It stopped without us, or our own stop ended after we gave up on
+				// it. Recorded as ready, it would pass for a warm machine.
+				err = m.stopped(h, "provider")
+				h.activity.Suspend()
+			}
 			result = errors.Join(result, err)
 		}()
 	}
@@ -97,12 +105,26 @@ func (m *Manager) CheckIdle(ctx context.Context) error {
 }
 
 func (m *Manager) agentActivity(ctx context.Context, h *machineHandle) (bool, error) {
-	r := m.copy(h)
-	endpoint, err := m.opts.Providers[r.Provider].Connect(ctx, r.RemoteID, 3773)
-	if err != nil {
-		return false, errUnknownActivity
+	// Opening a connection runs commands on the machine, and this repeats every
+	// few seconds: ask over the one already open.
+	up := m.way(h)
+	if up == nil {
+		opened, err := m.connect(ctx, h)
+		if err != nil {
+			return false, errUnknownActivity
+		}
+		defer closeEndpoint(opened.Endpoint)
+		up = &opened
 	}
-	defer closeEndpoint(endpoint)
+	busy, err := readActivity(ctx, *up)
+	if err != nil && up.Lost != nil {
+		up.Lost()
+	}
+	return busy, err
+}
+
+func readActivity(ctx context.Context, up proxy.Upstream) (bool, error) {
+	endpoint := up.Endpoint
 	client, base, err := endpointClient(endpoint)
 	if err != nil {
 		return false, errUnknownActivity
@@ -113,7 +135,7 @@ func (m *Manager) agentActivity(ctx context.Context, h *machineHandle) (bool, er
 		return false, errUnknownActivity
 	}
 	applyEndpoint(req, endpoint, "/api/orchestration/shell")
-	req.Header.Set("Authorization", "Bearer "+r.Token)
+	req.Header.Set("Authorization", "Bearer "+up.Token)
 	req.Header.Set("X-T3-Orchestration-Protocol", "2")
 	response, err := client.Do(req)
 	if err != nil {

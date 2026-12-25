@@ -34,6 +34,7 @@ type mockProvider struct {
 	starts          int
 	stops           int
 	stopFails       bool
+	stopTakes       int // reads after a stop that still answer running
 	shell           string
 	shellReplies    []string
 	shellReads      int
@@ -127,6 +128,10 @@ func (p *mockProvider) Get(ctx context.Context, id string) (provider.Machine, er
 	m, ok := p.machines[id]
 	if !ok {
 		return provider.Machine{}, provider.ErrNotFound
+	}
+	if m.State == provider.StateStopped && p.stopTakes > 0 {
+		p.stopTakes--
+		m.State = provider.StateRunning
 	}
 	return m, nil
 }

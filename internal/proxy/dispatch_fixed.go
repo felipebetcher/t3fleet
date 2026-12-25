@@ -76,24 +76,38 @@ func (d *dispatcher) fixedSlotKey(slot int) string {
 func (d *dispatcher) chooseFixedSlot() int {
 	f := d.onDemand.Fixed
 	type load struct{ active, assigned int }
-	loads := make([]load, f.Workers+1)
-	for _, route := range d.disk.OnDemand.Routes {
+	loads, states := make([]load, f.Workers+1), make([]string, f.Workers+1)
+	for slot := 1; slot <= f.Workers; slot++ {
+		states[slot] = f.State(d.fixedSlotKey(slot))
+	}
+	for id, route := range d.disk.OnDemand.Routes {
 		if route.PoolSlot <= 0 || route.PoolSlot > f.Workers || route.Abandoned != nil || (route.Listing != nil && route.Listing.Archived) {
 			continue
 		}
 		l := &loads[route.PoolSlot]
 		l.assigned++
-		if !route.Ready || route.Listing == nil || fixedThreadBusy(route.Listing.Thread) {
+		if d.preparing[id] != nil {
+			l.active++
+			continue
+		}
+		// A launch that ended before T3 took it holds nothing, and neither does
+		// what was last seen running on a machine that has stopped since.
+		if !route.Ready || states[route.PoolSlot] != "ready" {
+			continue
+		}
+		if route.Listing == nil || route.Listing.Waiting || fixedThreadBusy(route.Listing.Thread) {
 			l.active++
 		}
 	}
 	best, bestCold := 0, 0
 	for slot := 1; slot <= f.Workers; slot++ {
 		cold := 1
-		switch f.State(d.fixedSlotKey(slot)) {
+		switch states[slot] {
 		case "ready":
 			cold = 0
 		case "absent", "stopped":
+		case "not-ready":
+			cold = 2 // its last wake failed: only before sharing a busy machine
 		default:
 			continue
 		}
@@ -106,7 +120,7 @@ func (d *dispatcher) chooseFixedSlot() int {
 }
 
 func fixedThreadBusy(thread map[string]any) bool {
-	if thread["activeRunId"] != nil || thread["activityRunStatus"] != nil || thread["pendingRuntimeRequest"] != nil {
+	if thread["activeRunId"] != nil {
 		return true
 	}
 	switch thread["status"] {
@@ -115,6 +129,13 @@ func fixedThreadBusy(thread map[string]any) bool {
 	default:
 		return true
 	}
+}
+
+// A finished turn may still wait for a command it left running, which takes
+// the machine as much as the turn did.
+func threadWaiting(thread map[string]any) bool {
+	tasks, _ := thread["pendingBackgroundTasks"].([]any)
+	return len(tasks) > 0 || thread["blockedOnThreadWait"] == true || thread["activityRunStatus"] != nil || thread["pendingRuntimeRequest"] != nil
 }
 
 func (d *dispatcher) lookupRoute(r demandRoute) (DispatchWorker, error) {

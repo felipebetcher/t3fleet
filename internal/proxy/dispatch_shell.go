@@ -16,6 +16,7 @@ type threadListing struct {
 	Schema   float64
 	Sequence float64
 	Archived bool
+	Waiting  bool `json:",omitempty"` // threadWaiting, whose fields navigationOnly leaves out
 	Thread   map[string]any
 }
 
@@ -51,6 +52,7 @@ func (l threadListing) navigationOnly() *threadListing {
 		}
 	}
 	row["latestVisibleMessage"], row["pendingRuntimeRequest"] = nil, nil
+	l.Waiting = threadWaiting(l.Thread)
 	l.Thread = row
 	return &l
 }
@@ -105,7 +107,7 @@ func (d *dispatcher) saveThreadListing(id, key string, listing *threadListing) e
 		return nil
 	}
 	if old := r.Listing; old != nil && (old.Sequence > next.Sequence || old.Schema == next.Schema &&
-		old.Archived == next.Archived && reflect.DeepEqual(old.Thread, next.Thread)) {
+		old.Archived == next.Archived && old.Waiting == next.Waiting && reflect.DeepEqual(old.Thread, next.Thread)) {
 		return nil
 	}
 	r.Listing = next
