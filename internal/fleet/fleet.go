@@ -818,6 +818,11 @@ func (m *Manager) resolvePassive(ctx context.Context, id string) (proxy.Upstream
 	if err != nil {
 		return proxy.Upstream{}, err
 	}
+	// A connection already open asks the provider for nothing, so reading over
+	// it starts no machine, whichever provider it came from.
+	if up, _ := m.kept(h); up != nil {
+		return *up, nil
+	}
 	if !h.operation.TryLock() {
 		return proxy.Upstream{}, errors.New("worker is busy")
 	}

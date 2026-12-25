@@ -659,12 +659,19 @@ func TestTheWayToAMachineIsKeptWhileItAnswers(t *testing.T) {
 	f.p.mu.Unlock()
 	resolve(created+1, "first request")
 	first := resolve(created+1, "second request")
+	if _, err := worker.ResolvePassive(t.Context()); err != nil {
+		t.Fatalf("a passive read did not use the kept connection: %v", err)
+	}
+	resolve(created+1, "after a passive read")
 	first.Lost()
 	resolve(created+2, "after it stopped answering")
 	first.Lost()
 	resolve(created+2, "an old connection does not end the new one")
 	if err := f.m.Stop(t.Context(), machine.ID); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := worker.ResolvePassive(t.Context()); err == nil {
+		t.Fatal("a passive read reached a stopped machine")
 	}
 	resolve(created+4, "after a stop: one to check the machine, one to keep")
 }

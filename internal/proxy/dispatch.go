@@ -383,7 +383,8 @@ func (d *dispatcher) call(ctx context.Context, frame map[string]any, acks <-chan
 }
 
 func (d *dispatcher) streamShell(ctx context.Context, id any, marker bool, send func(map[string]any) error) error {
-	ticker := time.NewTicker(time.Second)
+	// Every turn reads each machine that is awake.
+	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
 	var previous []byte
 	for {
