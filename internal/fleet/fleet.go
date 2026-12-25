@@ -118,6 +118,8 @@ type machineHandle struct {
 	listener    net.Listener
 	initialized time.Time       // independent service-authorization refresh clock
 	unready     time.Time       // since when a sweep sees it running without a runtime
+	busy        bool            // what the last sweep that got an answer saw; guarded by operation
+	revived     time.Time       // when a sweep last woke it; guarded by operation
 	way         *proxy.Upstream // the connection kept while it answers; protected by Manager.mu
 
 	// A failed save may have already replaced the on-disk provider selection.
@@ -930,6 +932,7 @@ func (m *Manager) stopLocked(ctx context.Context, h *machineHandle, reason strin
 }
 
 func (m *Manager) stopped(h *machineHandle, reason string) error {
+	m.note(h, "stopped: "+reason, nil)
 	return m.update(h, func(r *record) {
 		h.way = nil
 		r.State = "stopped"

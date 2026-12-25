@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/flemzord/t3fleet/internal/proxy"
@@ -74,7 +76,11 @@ func (m *Manager) CheckIdle(ctx context.Context) error {
 				if err != nil || remote.State != provider.StateRunning {
 					return false, errUnknownActivity
 				}
-				return m.agentActivity(checkCtx, h)
+				busy, err := m.agentActivity(checkCtx, h)
+				if err == nil {
+					h.busy = busy
+				}
+				return busy, err
 			}
 			err = h.activity.Check(m.opts.IdleTimeout, probe, func() error {
 				// A second fresh read immediately precedes stop. Useful proxy work is
@@ -90,18 +96,49 @@ func (m *Manager) CheckIdle(ctx context.Context) error {
 					return err
 				}
 				// Saving a machine's disk takes longer than reading its activity.
-				return m.stopLocked(ctx, h, "idle-timeout")
+				err = m.stopLocked(ctx, h, "idle-timeout")
+				if err != nil {
+					m.note(h, "was not seen to stop", err)
+				}
+				return err
 			})
 			if gone {
 				// It stopped without us, or our own stop ended after we gave up on
 				// it. Recorded as ready, it would pass for a warm machine.
 				err = m.stopped(h, "provider")
 				h.activity.Suspend()
+				// Whoever was at work there waits for a machine that nobody wakes.
+				// Once an hour: one that keeps stopping is not to be fought.
+				if err == nil && h.busy && m.opts.Now().Sub(h.revived) >= time.Hour {
+					h.busy, h.revived = false, m.opts.Now()
+					err = m.revive(ctx, h)
+				}
 			}
 			result = errors.Join(result, err)
 		}()
 	}
 	return result
+}
+
+func (m *Manager) revive(ctx context.Context, h *machineHandle) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*m.opts.ReadyTimeout)
+	defer cancel()
+	err := m.ensure(ctx, h, true)
+	if err == nil {
+		h.activity.Awake()
+	}
+	m.note(h, "woken, its threads were at work", err)
+	return err
+}
+
+// note leaves a trace of what no request asked for.
+func (m *Manager) note(h *machineHandle, what string, err error) {
+	r := m.copy(h)
+	fmt.Fprintf(os.Stderr, "%s t3fleet: %s (%s) %s", m.opts.Now().Format(time.RFC3339), r.Name, r.RemoteID, what)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, ": %v", err)
+	}
+	fmt.Fprintln(os.Stderr)
 }
 
 func (m *Manager) agentActivity(ctx context.Context, h *machineHandle) (bool, error) {

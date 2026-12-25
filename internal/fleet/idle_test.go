@@ -309,6 +309,44 @@ func TestIdleStopIsRecordedHoweverLongItTakes(t *testing.T) {
 	}
 }
 
+func TestAMachineThatStopsUnderItsThreadsIsWokenOnceAnHour(t *testing.T) {
+	f := newIdleFleet(t)
+	machine := create(t, f.fixture, "at-work")
+	vanish := func() {
+		t.Helper()
+		f.setShell(`{"threads":[{"status":"running","activeRunId":"run"}],"archivedThreads":[]}`)
+		if err := f.m.CheckIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		f.p.mu.Lock()
+		remote := f.p.machines[machine.RemoteID]
+		remote.State = "stopped"
+		f.p.machines[machine.RemoteID] = remote
+		f.p.mu.Unlock()
+		if err := f.m.CheckIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, step := range []struct {
+		after time.Duration
+		state string
+	}{{0, "ready"}, {time.Minute, "stopped"}} {
+		f.advance(step.after)
+		vanish()
+		if current, _ := f.m.Get(machine.ID); current.State != step.state {
+			t.Fatal("wanted", step.state, current)
+		}
+	}
+	if err := f.m.Start(t.Context(), machine.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.advance(time.Hour)
+	vanish()
+	if current, _ := f.m.Get(machine.ID); current.State != "ready" {
+		t.Fatal("not woken an hour later", current)
+	}
+}
+
 func TestIdleSweepsAskOverTheConnectionAlreadyOpen(t *testing.T) {
 	f := newIdleFleet(t)
 	create(t, f.fixture, "probed")
